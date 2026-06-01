@@ -1,0 +1,25 @@
+# mt — конфигурация тюнера Go runtime
+# Все значения необязательны, по умолчанию используются стандартные
+
+# Целевая загрузка heap (в процентах)
+# 100 = стандартное поведение, 50 = heap в 1.5x, 200 = heap в 3x
+# -1 = отключить GC
+gogc: 100
+
+# Ограничение памяти Go runtime
+# Примеры: "4GiB", "2048MB", "2147483648" (байты)
+gome-mlimit: ""
+
+# Максимальное количество процессоров (GOMAXPROCS)
+# 0 = автоматически (NumCPU)
+goma-xprocs: 0
+
+# Процент heap перед GC (синоним GOGC через debug.SetGCPercent)
+# 0 = не менять
+gc-percent: 0
+
+# Вызывать panic при fault (debug.SetPanicOnFault)
+panic-on-fault: false
+
+# Уровень логирования
+log-level: info

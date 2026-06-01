@@ -1,0 +1,96 @@
+# mt — Тюнер Go runtime
+
+> CLI-утилита для тонкой настройки Go runtime: GOGC, GOMEMLIMIT, GOMAXPROCS, GCPercent, PanicOnFault.
+
+## Обзор
+
+mt помогает настроить Go runtime для вашего сервиса. Анализирует логи GODEBUG=gctrace=1 и pprof heap-профили, моделирует разные значения GOGC и показывает компромисс между размером heap, нагрузкой на CPU и задержкой сборщика мусора.
+
+## Быстрый старт
+
+```bash
+go install github.com/turkprogrammer/mt/cmd/mt@latest
+```
+
+```bash
+# Показать текущую конфигурацию
+mt config
+
+# Применить настройки
+mt tune --gogc 50 --gome-mlimit 4GiB
+
+# Проанализировать gctrace
+mt analyze gctrace.log
+
+# Симулировать GOGC
+mt simulate gctrace.log --gogc 50,100,200
+```
+
+## Ключевые концепции
+
+- **GOGC**: целевая загрузка heap (в процентах). 100 = стандарт, 50 = heap в 1.5x, 200 = heap в 3x.
+- **GOMEMLIMIT**: ограничение памяти Go runtime. Рекомендуется 80-90% от доступной памяти.
+- **GOMAXPROCS**: максимальное количество процессоров. 0 = автоматически (NumCPU).
+- **GCPercent**: синоним GOGC через debug.SetGCPercent.
+- **PanicOnFault**: вызывать panic при fault.
+
+## API Reference
+
+### Пакет runtime
+
+- `Apply(s Settings) error` — применяет настройки к Go runtime
+- `CurrentSettings() RuntimeMetrics` — возвращает текущие параметры runtime
+- `Settings` — параметры Go runtime для настройки
+- `RuntimeMetrics` — текущие значения параметров runtime и статистика памяти
+
+### Пакет analyzer
+
+- `ParseGctrace(r io.Reader) ([]GCStats, error)` — разбирает лог GODEBUG=gctrace=1
+- `ParsePprofHeap(r io.Reader) (*HeapProfile, error)` — разбирает pprof heap профиль
+- `Summarize(stats []GCStats) Summary` — создаёт агрегированную сводку
+- `GCStats` — статистика сборки мусора из gctrace
+- `HeapProfile` — результат разбора pprof heap профиля
+- `Summary` — агрегированная статистика по всем сборкам
+
+### Пакет simulator
+
+- `Simulate(in SimulationInput, gogcValues []int) []Scenario` — моделирует влияние GOGC
+- `SimulationInput` — входные данные для симуляции
+- `Scenario` — результат симуляции для одного значения GOGC
+
+## Конфигурация
+
+Файл `mt.yaml` в текущей директории или `$HOME/mt.yaml`:
+
+```yaml
+gogc: 100
+gome-mlimit: ""
+goma-xprocs: 0
+gc-percent: 0
+panic-on-fault: false
+log-level: info
+```
+
+Приоритет: флаги > конфиг > значения по умолчанию.
+
+## Ссылки
+
+- Репозиторий: https://github.com/turkprogrammer/mt
+- Go Reference: https://pkg.go.dev/github.com/turkprogrammer/mt
+- Issues: https://github.com/turkprogrammer/mt/issues
+
+## Производительность
+
+Базовые метрики (Intel i3-10100, Go 1.23):
+
+| Функция | ns/op | B/op | allocs/op |
+|---------|-------|------|-----------|
+| ParseGctrace (3 строки) | ~9,000 | 13,500 | 12 |
+| ParsePprofHeap (18 полей) | ~2,700 | 4,272 | 3 |
+| Summarize (100 элементов) | ~590 | 0 | 0 |
+| Simulate (8 GOGC значений) | ~3,400 | 1,064 | 19 |
+
+Ключевые оптимизации:
+- `ParsePprofHeap`: split строки один раз через `strings.IndexByte` вместо двойного `strings.SplitN`
+- `ParseGctrace`: `parseLine` возвращает `(GCStats, bool)` — без аллокации error на пропущенных строках
+- Preallocation slice'ов: `make([]GCStats, 0, 64)`, `make([]Scenario, 0, len(gogcValues))`

@@ -1,0 +1,59 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  enable:
+    - errcheck
+    - govet
+    - staticcheck
+    - unused
+    - ineffassign
+    - gocritic
+    - misspell
+    - unconvert
+    - prealloc
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+linters-settings:
+  errcheck:
+    check-blank: false
+    exclude-functions:
+      - (*os.File).Close
+      - (io.Closer).Close
+
+  gocritic:
+    enabled-tags:
+      - diagnostic
+      - performance
+      - style
+
+  govet:
+    enable-all: true
+
+issues:
+  exclude-rules:
+    # Отключаем errcheck для defer Close
+    - linters:
+        - errcheck
+      text: "Error return value of `.*Close` is not checked"
+
+    # Отключаем errcheck для fmt.Fprint* в командах
+    - linters:
+        - errcheck
+      text: "Error return value of `fmt\\.Fprint`"
+
+    # Отключаем errcheck для RegisterFlagCompletionFunc
+    - linters:
+        - errcheck
+      text: "Error return value of `.*RegisterFlagCompletionFunc`"
+
+    # Отключаем errcheck для Flush
+    - linters:
+        - errcheck
+      text: "Error return value of `.*Flush` is not checked"
