@@ -41,14 +41,14 @@ func Simulate(in SimulationInput, gogcValues []int) []Scenario {
 
 // SimulationInput содержит входные данные для симуляции GOGC.
 type SimulationInput struct {
-	BaseGOGC      int     // текущий GOGC
+	BaseGOGC      int     // текущий GOGC (рассчитывается из HeapGoal/HeapLive)
 	HeapAllocMB   float64 // текущий heap alloc в MB
-	GCCPUFraction float64 // доля CPU на GC
+	GCCPUFraction float64 // доля CPU на GC (из CPUTimeMS / ClockTimeMS)
 	GCCount       uint32  // количество сборок
-	PauseTotalMS  float64 // общая пауза GC в ms
+	PauseTotalMS  float64 // общая пауза STW GC в ms
 }
 
-// simulateOne — симуляция для одного значения GOGC
+// simulateOne — симуляция для одного значения GOGC.
 func simulateOne(baseGOGC, targetGOGC int, in SimulationInput) Scenario {
 	s := Scenario{
 		GOGC: targetGOGC,
@@ -72,22 +72,24 @@ func simulateOne(baseGOGC, targetGOGC int, in SimulationInput) Scenario {
 	s.HeapMB = liveHeap * (1.0 + float64(targetGOGC)/100.0)
 
 	// Модель CPU overhead:
-	// Чем выше GOGC, тем реже GC, меньше CPU на сборку
+	// Чем ниже GOGC, тем чаще GC, больше CPU на сборку.
+	// Относительная частота GC = baseGOGC / targetGOGC.
+	// CPU overhead = baseline_cpu_fraction × relative_frequency × 100 (%).
 	s.CPUOverhead = in.GCCPUFraction * (float64(baseGOGC) / float64(targetGOGC)) * 100
 
 	// Модель частоты GC:
-	// Чем выше GOGC, тем реже GC
+	// Чем выше GOGC, тем реже GC (относительно baseline).
 	s.GCFrequency = float64(baseGOGC) / float64(targetGOGC)
 
-	// Модель задержки:
-	// При меньшем GOGC — больше объектов, дольше сканирование
-	// При большем GOGC — меньше сборок, но каждая дольше
+	// Модель задержки (pause):
+	// При меньшем GOGC — heap меньше, сканирование быстрее, пауза короче.
+	// При большем GOGC — heap больше, сканирование дольше, пауза длиннее.
+	// Масштабируем по корню из соотношения heap (линейная зависимость от количества объектов).
 	if in.GCCount > 0 && in.HeapAllocMB > 0 {
 		avgPauseMS := in.PauseTotalMS / float64(in.GCCount)
-		// Масштабируем по соотношению heap
 		heapRatio := max(s.HeapMB/in.HeapAllocMB, 0.1)
 		s.PauseAvgMS = avgPauseMS * math.Sqrt(heapRatio)
-		// P99 примерно 3x средняя
+		// P99: используем эвристику ~3× средняя (типичное распределение пауз Go GC)
 		s.PauseP99MS = s.PauseAvgMS * 3.0
 	}
 
@@ -97,7 +99,7 @@ func simulateOne(baseGOGC, targetGOGC int, in SimulationInput) Scenario {
 	return s
 }
 
-// describeTradeOff — описание trade-off
+// describeTradeOff — описание trade-off для сценария.
 func describeTradeOff(s Scenario, baselineHeap float64) string {
 	var heapChange float64
 	if baselineHeap > 0 {
@@ -106,13 +108,19 @@ func describeTradeOff(s Scenario, baselineHeap float64) string {
 
 	switch {
 	case s.GOGC <= 20:
-		return fmt.Sprintf("%.0f%% heap, +%.0f%% CPU, минимальная задержка", heapChange, -s.CPUOverhead)
+		if heapChange < 0 {
+			return fmt.Sprintf("%.0f%% heap, +%.0f%% CPU, минимальная задержка", heapChange, s.CPUOverhead)
+		}
+		return fmt.Sprintf("+%.0f%% heap, +%.0f%% CPU, минимальная задержка", heapChange, s.CPUOverhead)
 	case s.GOGC <= 50:
-		return fmt.Sprintf("%.0f%% heap, %.0f%% CPU, низкая задержка", heapChange, s.CPUOverhead)
+		if heapChange < 0 {
+			return fmt.Sprintf("%.0f%% heap, +%.0f%% CPU, низкая задержка", heapChange, s.CPUOverhead)
+		}
+		return fmt.Sprintf("+%.0f%% heap, +%.0f%% CPU, низкая задержка", heapChange, s.CPUOverhead)
 	case s.GOGC <= 100:
 		return "baseline — стандартное поведение"
 	case s.GOGC <= 200:
-		return fmt.Sprintf("+%.0f%% heap, -%.0f%% CPU, выше задержка", heapChange, -s.CPUOverhead)
+		return fmt.Sprintf("+%.0f%% heap, -%.0f%% CPU, выше задержка", heapChange, s.CPUOverhead)
 	default:
 		return fmt.Sprintf("+%.0f%% heap, минимум CPU, максимальная задержка", heapChange)
 	}

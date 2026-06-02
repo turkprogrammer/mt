@@ -81,6 +81,7 @@ func analyzeGctrace(cmd *cobra.Command, r *os.File, output string) error {
 		_, _ = fmt.Fprintf(w, "Максимальная пауза (мс)\t%.3f\n", summary.MaxPauseMS)
 		_, _ = fmt.Fprintf(w, "Средний heap (MB)\t%.1f\n", summary.AvgHeapMB)
 		_, _ = fmt.Fprintf(w, "Максимальный heap (MB)\t%.1f\n", summary.MaxHeapMB)
+		_, _ = fmt.Fprintf(w, "Средняя доля CPU на GC\t%.4f\n", summary.AvgCPUFrac)
 		_ = w.Flush()
 	}
 

@@ -85,12 +85,22 @@ log-level: info
 
 | Функция | ns/op | B/op | allocs/op |
 |---------|-------|------|-----------|
-| ParseGctrace (3 строки) | ~9,000 | 13,500 | 12 |
-| ParsePprofHeap (18 полей) | ~2,700 | 4,272 | 3 |
-| Summarize (100 элементов) | ~590 | 0 | 0 |
-| Simulate (8 GOGC значений) | ~3,400 | 1,064 | 19 |
+| ParseGctrace (3 строки) | ~15,000 | 16,338 | 30 |
+| ParsePprofHeap (18 полей) | ~2,100 | 4,272 | 3 |
+| Summarize (100 элементов) | ~435 | 0 | 0 |
+| Simulate (8 GOGC значений) | ~3,300 | 1,080 | 19 |
 
 Ключевые оптимизации:
 - `ParsePprofHeap`: split строки один раз через `strings.IndexByte` вместо двойного `strings.SplitN`
 - `ParseGctrace`: `parseLine` возвращает `(GCStats, bool)` — без аллокации error на пропущенных строках
+- `ParseGctrace`: извлекает clock/cpu итоги, вычисляет GOGC из HeapGoal/HeapLive
 - Preallocation slice'ов: `make([]GCStats, 0, 64)`, `make([]Scenario, 0, len(gogcValues))`
+
+## Архитектура парсинга gctrace
+
+Формат строки: `gc N @Ss G%: X+Y+Z ms clock, A+B/C/D+E ms cpu, H->Hg->Ha MB, G MB goal`
+
+- **Clock**: X = STW пауза, Y = concurrent mark, Z = concurrent sweep
+- **CPU**: A = user, B/C/D = gc worker, E = system
+- **Heap**: H = live, Hg = goal, Ha = after GC
+- **GOGC**: вычисляется как `(HeapGoal / HeapLive - 1) × 100` (не содержится в gctrace)

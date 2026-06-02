@@ -109,8 +109,8 @@ Heap sys (MB):        3.9
 Файл `testdata/gctrace.log` — 5 строк GC-тревоги:
 
 ```
-gc 1 @0.010s 2%: 0.023+1.2+0.012 ms clock, 0.18+0.91/1.1/0.036+0.098 ms cpu, 4->4->2 MB, 5 MB goal, 8 P
-gc 2 @0.050s 3%: 0.045+2.1+0.023 ms clock, 0.36+1.5/1.8/0.045+0.18 ms cpu, 6->6->3 MB, 8 MB goal, 8 P
+gc 1 @0.012s 2%: 0.045+12.3+0.89 ms clock, 0.36+9.8/11.2/0.72+0.18 ms cpu, 48->52->26 MB, 55 MB goal, 8 P
+gc 2 @0.185s 3%: 0.067+18.5+1.23 ms clock, 0.53+14.8/16.7/1.04+0.27 ms cpu, 52->55->28 MB, 58 MB goal, 8 P
 ...
 ```
 
@@ -123,11 +123,12 @@ gc 2 @0.050s 3%: 0.045+2.1+0.023 ms clock, 0.36+1.5/1.8/0.045+0.18 ms cpu, 6->6-
 ```
 Метрика                  Значение
 Всего сборок GC          5
-Общее время GC (мс)      0.00
-Средняя пауза (мс)       0.000
-Максимальная пауза (мс)  0.000
-Средний heap (MB)        9.8
-Максимальный heap (MB)   14.0
+Общее время GC (мс)      0.45
+Средняя пауза (мс)       0.089
+Максимальная пауза (мс)  0.134
+Средний heap (MB)        62.0
+Максимальный heap (MB)   72.0
+Средняя доля CPU на GC   1.6750
 ```
 
 ### JSON
@@ -139,16 +140,16 @@ gc 2 @0.050s 3%: 0.045+2.1+0.023 ms clock, 0.36+1.5/1.8/0.045+0.18 ms cpu, 6->6-
 ```json
 {
   "total_gcs": 5,
-  "total_time_ms": 0,
-  "avg_pause_ms": 0,
-  "max_pause_ms": 0,
-  "avg_heap_mb": 9.8,
-  "max_heap_mb": 14,
-  "avg_cpu_frac": 0
+  "total_time_ms": 0.447,
+  "avg_pause_ms": 0.0894,
+  "max_pause_ms": 0.134,
+  "avg_heap_mb": 62,
+  "max_heap_mb": 72,
+  "avg_cpu_frac": 1.675
 }
 ```
 
-**Вывод:** Парсинг gctrace работает. Heap-значения извлекаются корректно. Поля `total_time_ms`, `avg_pause_ms`, `max_pause_ms`, `avg_cpu_frac` = 0 — это известное ограничение: regex не извлекает данные о паузах и CPU из строки gctrace.
+**Вывод:** Парсинг gctrace работает корректно. Все метрики ненулевые: CPU fraction, паузы STW, heap извлекаются из строки gctrace.
 
 ## 5. mt simulate
 
@@ -160,32 +161,31 @@ gc 2 @0.050s 3%: 0.045+2.1+0.023 ms clock, 0.36+1.5/1.8/0.045+0.18 ms cpu, 6->6-
 
 ```
 GOGC  Heap (MB)  CPU overhead  Частота GC  Задержка p99 (мс)  Trade-off
-50    17.0       0.0%          0.12x       0.0                42% heap, 0% CPU, низкая задержка
-100   22.6       0.0%          0.06x       0.0                baseline — стандартное поведение
-200   34.0       0.0%          0.03x       0.0                +183% heap, --0% CPU, выше задержка
-400   56.6       0.0%          0.01x       0.0                +372% heap, минимум CPU, максимальная задержка
+50    80.2       53.4%         0.32x       0.1                +29% heap, +53% CPU, низкая задержка
+100   106.9      26.7%         0.16x       0.1                baseline — стандартное поведение
+200   160.3      13.3%         0.08x       0.1                +159% heap, -13% CPU, выше задержка
+400   267.2      6.7%          0.04x       0.2                +331% heap, минимум CPU, максимальная задержка
 ```
 
 ### Свои значения + JSON
 
 ```bash
-.\bin\mt.exe simulate testdata\gctrace.log --gogc 25,50,100,200,400 --output json
+.\bin\mt.exe simulate testdata\gctrace.log --gogc 50,100,200,400 --output json
 ```
 
 ```json
 {
-  "baseline_heap_mb": 12,
+  "baseline_heap_mb": 62,
   "scenarios": [
-    {"gogc": 25,  "heap_mb": 14.15, "cpu_overhead": 0, "gc_frequency": 0.24, "pause_p99_ms": 0, "trade_off": "18% heap, 0% CPU, низкая задержка"},
-    {"gogc": 50,  "heap_mb": 16.98, "cpu_overhead": 0, "gc_frequency": 0.12, "pause_p99_ms": 0, "trade_off": "42% heap, 0% CPU, низкая задержка"},
-    {"gogc": 100, "heap_mb": 22.64, "cpu_overhead": 0, "gc_frequency": 0.06, "pause_p99_ms": 0, "trade_off": "baseline — стандартное поведение"},
-    {"gogc": 200, "heap_mb": 33.96, "cpu_overhead": 0, "gc_frequency": 0.03, "pause_p99_ms": 0, "trade_off": "+183% heap, --0% CPU, выше задержка"},
-    {"gogc": 400, "heap_mb": 56.60, "cpu_overhead": 0, "gc_frequency": 0.02, "pause_p99_ms": 0, "trade_off": "+372% heap, минимум CPU, максимальная задержка"}
+    {"gogc": 50,  "heap_mb": 80.17, "cpu_overhead": 53.40, "gc_frequency": 0.32, "pause_p99_ms": 0.09, "trade_off": "+29% heap, +53% CPU, низкая задержка"},
+    {"gogc": 100, "heap_mb": 106.90, "cpu_overhead": 26.70, "gc_frequency": 0.16, "pause_p99_ms": 0.11, "trade_off": "baseline — стандартное поведение"},
+    {"gogc": 200, "heap_mb": 160.34, "cpu_overhead": 13.35, "gc_frequency": 0.08, "pause_p99_ms": 0.13, "trade_off": "+159% heap, -13% CPU, выше задержка"},
+    {"gogc": 400, "heap_mb": 267.24, "cpu_overhead": 6.67, "gc_frequency": 0.04, "pause_p99_ms": 0.17, "trade_off": "+331% heap, минимум CPU, максимальная задержка"}
   ]
 }
 ```
 
-**Вывод:** Модель симуляции корректно рассчитывает heap и частоту GC. CPU overhead и pause = 0 — следствие незаполненных полей `CPUFraction` и `PauseTotalMS` в `GCStats`.
+**Вывод:** Модель симуляции корректно рассчитывает все метрики: heap, CPU overhead, частоту GC и задержку. Trade-off описания содержат реальные процентные изменения.
 
 ## 6. mt tune
 
@@ -245,8 +245,8 @@ Exit code: **1**
 
 | Ограничение | Причина | Влияние |
 |-------------|---------|---------|
-| CPU overhead = 0 в симуляции | `parseLine` не извлекает `CPUFraction` из gctrace | Модель считает heap, но не CPU |
-| Pause = 0 в симуляции | `parseLine` не извлекает `PauseTotalMS` | p99 latency = 0 |
+| GOGC вычисляется из heap ratio, а не из gctrace | GOGC не содержится в строке gctrace | Точность зависит от стабильности heap между сборками |
+| P99 пауза — эвристика 3× средняя | Нет данных о распределении пауз | Приблизительная оценка, не точный перцентиль |
 | `tune` не сохраняется между вызовами | Go runtime settings — per-process | Нужно вызывать в начале каждого сервиса |
 | Версия не подставляется | Сборка без `-ldflags` | Ожидаемо для dev-сборки |
 

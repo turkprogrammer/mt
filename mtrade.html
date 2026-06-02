@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>MT — Анализ и оптимизация Go Runtime | GOGC, GOMEMLIMIT, GC Tuning</title>
+    <meta name="description" content="Интерактивный инструмент для анализа и оптимизации Go runtime. Симуляция GOGC, GOMEMLIMIT, GC trade-offs между памятью и CPU. Визуализация результатов в реальном времени.">
+    <meta name="keywords" content="Go, Golang, GOGC, GOMEMLIMIT, GC tuning, garbage collector, runtime optimization, memory, CPU, performance, latency, gctrace, pprof, microservices">
+    <meta name="author" content="turkprogrammer">
+    <meta name="robots" content="index, follow">
+    <link rel="canonical" href="https://turkprogrammer.github.io/mt/">
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="MT — Анализ и оптимизация Go Runtime">
+    <meta property="og:description" content="Интерактивный инструмент для анализа и оптимизации Go runtime. Симуляция GOGC, GOMEMLIMIT, GC trade-offs между памятью и CPU.">
+    <meta property="og:url" content="https://turkprogrammer.github.io/mt/">
+    <meta property="og:site_name" content="MT — Go Runtime Trade-off Engine">
+    <meta property="og:locale" content="ru_RU">
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="MT — Анализ и оптимизация Go Runtime">
+    <meta name="twitter:description" content="Интерактивный инструмент для анализа и оптимизации Go runtime. Симуляция GOGC, GOMEMLIMIT, GC trade-offs.">
+    <meta name="twitter:creator" content="@turkprogrammer">
+
+    <!-- Mobile -->
+    <meta name="theme-color" content="#050505">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
+
+    <!-- Favicon -->
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <link rel="apple-touch-icon" href="favicon.svg">
+
+    <!-- JSON-LD Structured Data -->
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "MT — Go Runtime Trade-off Engine",
+        "description": "Интерактивный инструмент для анализа и оптимизации Go runtime. Симуляция GOGC, GOMEMLIMIT, GC trade-offs между памятью и CPU.",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Cross-platform",
+        "url": "https://turkprogrammer.github.io/mt/",
+        "offers": {
+            "@type": "Offer",
+            "price": "0",
+            "priceCurrency": "USD"
+        },
+        "softwareHelp": {
+            "@type": "HelpDocument",
+            "url": "https://github.com/turkprogrammer/mt/blob/main/README.md"
+        },
+        "programmingLanguage": {
+            "@type": "ComputerLanguage",
+            "name": "Go"
+        },
+        "featureList": [
+            "Анализ gctrace логов",
+            "Парсинг pprof heap-профилей",
+            "Симуляция GOGC trade-offs",
+            "Визуализация в реальном времени",
+            "Экспорт JSON результатов"
+        ],
+        "screenshot": "https://turkprogrammer.github.io/mt/mtrade.html",
+        "dateModified": "2026-06-02",
+        "author": {
+            "@type": "Person",
+            "name": "turkprogrammer",
+            "url": "https://github.com/turkprogrammer"
+        }
+    }
+    </script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@400;700;800&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --bg-deep: #050505;
+            --bg-panel: #0e0e10;
+            --text-main: #e0e0e0;
+            --text-muted: #666;
+            --accent-primary: #ccff00;
+            --accent-secondary: #5c6bc0;
+            --danger: #ff3d3d;
+            --success: #00e676;
+            --grid-line: rgba(255, 255, 255, 0.05);
+            --font-display: 'Syne', sans-serif;
+            --font-mono: 'IBM Plex Mono', monospace;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; cursor: none; }
+
+        body {
+            background-color: var(--bg-deep);
+            color: var(--text-main);
+            font-family: var(--font-mono);
+            overflow-x: hidden;
+            line-height: 1.6;
+        }
+
+        .noise {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; z-index: 999; opacity: 0.04;
+            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
+        }
+
+        #cursor {
+            position: fixed;
+            width: 12px; height: 12px;
+            background-color: var(--accent-primary);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 1000;
+            transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+                        height 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+                        opacity 0.2s;
+            mix-blend-mode: difference;
+            opacity: 0.9;
+        }
+
+        #cursor.hovered {
+            width: 32px; height: 32px;
+            background-color: transparent;
+            border: 1px solid var(--accent-primary);
+            opacity: 1;
+        }
+
+        .container {
+            max-width: 1400px; margin: 0 auto; padding: 2rem;
+            display: grid; gap: 4rem;
+        }
+
+        header {
+            display: flex; justify-content: space-between; align-items: flex-end;
+            border-bottom: 1px solid var(--grid-line); padding-bottom: 2rem;
+        }
+
+        h1 {
+            font-family: var(--font-display); font-size: clamp(3rem, 8vw, 6rem);
+            font-weight: 800; line-height: 0.9; letter-spacing: -0.02em;
+            background: linear-gradient(to right, #fff, #888);
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+        }
+
+        .tagline {
+            font-size: 1rem; color: var(--accent-primary);
+            text-transform: uppercase; letter-spacing: 0.1em; margin-top: 1rem;
+        }
+
+        .sim-interface {
+            display: grid; grid-template-columns: 350px 1fr; gap: 2rem;
+            background: var(--bg-panel); border: 1px solid var(--grid-line);
+            position: relative;
+        }
+
+        .sim-interface::before, .sim-interface::after {
+            content: ''; position: absolute; width: 10px; height: 10px;
+            border: 1px solid var(--accent-primary);
+        }
+        .sim-interface::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; }
+        .sim-interface::after { bottom: -1px; right: -1px; border-left: 0; border-top: 0; }
+
+        .controls {
+            padding: 2rem; border-right: 1px solid var(--grid-line);
+            display: flex; flex-direction: column; gap: 2rem;
+        }
+
+        .control-group label {
+            display: block; font-size: 0.75rem; text-transform: uppercase;
+            color: var(--text-muted); margin-bottom: 0.5rem; letter-spacing: 0.05em;
+        }
+
+        .value-display {
+            font-size: 2rem; font-weight: 600; color: #fff; margin-bottom: 1rem;
+        }
+
+        input[type=range] {
+            -webkit-appearance: none; width: 100%; background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none; height: 16px; width: 16px;
+            background: var(--accent-primary); margin-top: -7px; cursor: none;
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%; height: 2px; background: var(--text-muted);
+        }
+
+        .terminal-output {
+            padding: 2rem; position: relative; min-height: 400px;
+            background: radial-gradient(circle at top right, rgba(204, 255, 0, 0.03), transparent 40%);
+        }
+
+        .cmd-prompt {
+            color: var(--text-muted); margin-bottom: 1.5rem; font-size: 0.9rem;
+            display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;
+        }
+        .cmd-prompt span { color: var(--accent-primary); }
+
+        .cmd-block {
+            background: rgba(255,255,255,0.03); border: 1px solid var(--grid-line);
+            padding: 0.75rem 1rem; font-size: 0.85rem; color: var(--accent-primary);
+            display: flex; align-items: center; justify-content: space-between;
+            gap: 1rem; margin-bottom: 1.5rem; word-break: break-all;
+        }
+        .cmd-block code { flex: 1; }
+
+        .btn {
+            background: transparent; border: 1px solid var(--accent-primary);
+            color: var(--accent-primary); padding: 0.4rem 0.8rem;
+            font-family: var(--font-mono); font-size: 0.75rem;
+            cursor: none; transition: all 0.2s; white-space: nowrap;
+        }
+        .btn:hover { background: var(--accent-primary); color: var(--bg-deep); }
+        .btn.copied { background: var(--success); border-color: var(--success); color: #000; }
+
+        .data-table {
+            width: 100%; border-collapse: collapse; font-size: 0.85rem;
+        }
+
+        .data-table th {
+            text-align: left; padding: 1rem; border-bottom: 1px solid var(--grid-line);
+            color: var(--text-muted); font-weight: 500; text-transform: uppercase;
+            position: relative;
+        }
+
+        .data-table th .tip-icon {
+            display: inline-block; width: 14px; height: 14px; line-height: 14px;
+            text-align: center; font-size: 0.6rem; border: 1px solid var(--text-muted);
+            border-radius: 50%; margin-left: 0.4rem; cursor: none; vertical-align: middle;
+            position: relative;
+        }
+
+        .data-table th .tip-icon .tip-text {
+            display: none; position: absolute; bottom: 120%; left: 50%;
+            transform: translateX(-50%); width: 220px;
+            background: var(--bg-panel); border: 1px solid var(--accent-primary);
+            padding: 0.75rem; font-size: 0.75rem; color: var(--text-main);
+            font-weight: 400; text-transform: none; letter-spacing: 0;
+            line-height: 1.5; z-index: 10; pointer-events: none;
+        }
+        .data-table th .tip-icon:hover .tip-text { display: block; }
+
+        .data-table td {
+            padding: 1rem; border-bottom: 1px solid var(--grid-line);
+            transition: all 0.3s ease;
+        }
+
+        .data-table tr.active {
+            background: rgba(204, 255, 0, 0.05);
+            border-left: 2px solid var(--accent-primary);
+        }
+
+        .data-table tr.active td { color: #fff; font-weight: 600; }
+        .data-table tr:not(.active) { opacity: 0.5; }
+        .data-table tr:hover:not(.active) { opacity: 0.8; background: rgba(255,255,255,0.02); }
+        .data-table tr { cursor: none; }
+
+        .metric-val { font-feature-settings: "tnum"; }
+        .trend-up { color: var(--danger); }
+        .trend-down { color: var(--success); }
+        .neutral { color: var(--text-muted); }
+
+        .visualizer {
+            margin-top: 2rem; display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem;
+        }
+        .viz-item { display: flex; flex-direction: column; gap: 0.5rem; }
+        .viz-label { font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; }
+        .viz-bar-bg { height: 4px; background: var(--grid-line); width: 100%; }
+        .viz-bar-fill { height: 100%; background: var(--accent-primary); width: 0%; transition: width 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
+
+        .actions-row {
+            display: flex; gap: 1rem; margin-top: 1.5rem; flex-wrap: wrap;
+        }
+
+        .decision-legend {
+            margin-top: 3rem; padding: 2rem; border: 1px solid var(--grid-line);
+            background: var(--bg-panel); position: relative;
+        }
+        .decision-legend::before, .decision-legend::after {
+            content: ''; position: absolute; width: 8px; height: 8px;
+            border: 1px solid var(--accent-primary);
+        }
+        .decision-legend::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; }
+        .decision-legend::after { bottom: -1px; right: -1px; border-left: 0; border-top: 0; }
+
+        .legend-title {
+            font-family: var(--font-display); font-size: 1.2rem;
+            color: var(--text-muted); text-transform: uppercase;
+            letter-spacing: 0.05em; margin-bottom: 1.5rem;
+        }
+
+        .legend-grid {
+            display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.5rem;
+        }
+
+        .legend-card {
+            border: 1px solid var(--grid-line); padding: 1rem;
+        }
+
+        .legend-header {
+            display: flex; align-items: center; gap: 0.75rem;
+            margin-bottom: 1rem; padding-bottom: 0.75rem;
+            border-bottom: 1px solid var(--grid-line);
+        }
+
+        .legend-bar-sample {
+            flex: 0 0 40px; height: 4px; background: var(--grid-line);
+        }
+
+        .legend-label {
+            font-size: 0.75rem; text-transform: uppercase;
+            color: var(--text-muted); letter-spacing: 0.05em;
+        }
+
+        .legend-body { display: flex; flex-direction: column; gap: 0.5rem; }
+
+        .legend-row {
+            display: flex; gap: 0.75rem; align-items: baseline;
+            font-size: 0.8rem;
+        }
+
+        .legend-range {
+            flex: 0 0 50px; font-family: var(--font-mono);
+            color: var(--accent-primary);
+        }
+
+        .legend-meaning { color: var(--text-muted); }
+
+        .legend-summary {
+            margin-top: 1.5rem; padding-top: 1.5rem;
+            border-top: 1px solid var(--grid-line);
+            display: flex; flex-direction: column; gap: 0.75rem;
+        }
+
+        .legend-summary-item {
+            display: flex; gap: 0.75rem; align-items: baseline;
+            font-size: 0.85rem; color: var(--text-muted);
+        }
+
+        .legend-emoji {
+            flex: 0 0 1rem; color: var(--accent-primary);
+            font-weight: 600;
+        }
+
+        @media (max-width: 900px) {
+            .legend-grid { grid-template-columns: 1fr; }
+        }
+
+        .features {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 2rem;
+            margin-top: 4rem;
+        }
+        .feature-card {
+            border: 1px solid var(--grid-line); padding: 2rem;
+            transition: transform 0.3s ease, border-color 0.3s ease;
+        }
+        .feature-card:hover { border-color: var(--accent-primary); transform: translateY(-5px); }
+        .feature-num { font-size: 3rem; font-family: var(--font-display); color: rgba(255,255,255,0.1); margin-bottom: 1rem; }
+        .feature-title { font-size: 1.2rem; margin-bottom: 0.5rem; color: #fff; }
+        .feature-desc { font-size: 0.9rem; color: var(--text-muted); }
+
+        .source-link {
+            display: inline-flex; align-items: center; gap: 0.5rem;
+            color: var(--accent-primary); text-decoration: none; font-size: 0.85rem;
+            border: 1px solid var(--accent-primary); padding: 0.5rem 1rem;
+            transition: background 0.2s, color 0.2s;
+        }
+        .source-link:hover { background: var(--accent-primary); color: var(--bg-deep); }
+
+        .sr-only {
+            position: absolute; width: 1px; height: 1px;
+            padding: 0; margin: -1px; overflow: hidden;
+            clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+        }
+
+        @media (max-width: 900px) {
+            .sim-interface { grid-template-columns: 1fr; }
+            .controls { border-right: 0; border-bottom: 1px solid var(--grid-line); }
+            * { cursor: auto; }
+            #cursor { display: none; }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="noise"></div>
+    <div id="cursor"></div>
+
+    <div class="container">
+        <header role="banner">
+            <div>
+                <h1>MT</h1>
+                <p class="tagline">Go Runtime Trade-off Engine</p>
+            </div>
+            <div style="text-align: right;">
+                <div style="color: var(--accent-primary);">v1.0.0</div>
+                <div style="font-size: 0.8rem; color: var(--text-muted);">SYSTEM READY</div>
+                <a href="https://github.com/turkprogrammer/mt" target="_blank" rel="noopener" class="source-link" style="margin-top: 0.75rem;">
+                    GitHub →
+                </a>
+            </div>
+        </header>
+
+        <main class="sim-interface" role="main" aria-label="Симулятор Go runtime">
+            <aside class="controls" aria-label="Параметры симуляции">
+                <div class="control-group">
+                    <label>Baseline GOGC</label>
+                    <div class="value-display" id="disp-base-gogc">100</div>
+                    <input type="range" id="in-base-gogc" min="10" max="200" step="10" value="100" class="hover-target">
+                    <div style="display:flex; justify-content:space-between; font-size:0.7rem; color:var(--text-muted); margin-top:0.5rem;">
+                        <span>10 (Агрессивный)</span>
+                        <span>200 (Ленивый)</span>
+                    </div>
+                </div>
+
+                <div class="control-group">
+                    <label>Live Heap</label>
+                    <div class="value-display" id="disp-heap">256 <span style="font-size:1rem; color:var(--text-muted)">MB</span></div>
+                    <input type="range" id="in-heap" min="16" max="2048" step="16" value="256" class="hover-target">
+                </div>
+
+                <div class="control-group">
+                    <label>CPU Fraction на GC</label>
+                    <div class="value-display" id="disp-cpu-frac">2.0<span style="font-size:1rem; color:var(--text-muted)">%</span></div>
+                    <input type="range" id="in-cpu-frac" min="0.1" max="10" step="0.1" value="2.0" class="hover-target">
+                </div>
+
+                <div style="margin-top: auto; padding-top: 2rem; border-top: 1px solid var(--grid-line);">
+                    <div style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.5rem;">ИСТОЧНИК ДАННЫХ</div>
+                    <div style="font-family: var(--font-mono); color: var(--accent-primary);">gctrace.log</div>
+                    <div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 0.25rem;">Модель на основе Go 1.23 runtime</div>
+                </div>
+            </aside>
+
+            <section class="terminal-output" aria-label="Результаты симуляции">
+                <h2 class="sr-only">Результаты симуляции</h2>
+                <div class="cmd-prompt">
+                    $ <span>mt simulate gctrace.log --gogc 50,100,200,400</span>
+                </div>
+
+                <table class="data-table" aria-label="Сравнение GOGC сценариев">
+                    <thead>
+                        <tr>
+                            <th scope="col">GOGC</th>
+                            <th scope="col">Heap (MB)
+                                <span class="tip-icon">?<span class="tip-text">Целевой размер heap. Формула: liveHeap × (1 + GOGC/100). При GOGC=100 heap = 2× live.</span></span>
+                            </th>
+                            <th scope="col">CPU overhead
+                                <span class="tip-icon">?<span class="tip-text">Дополнительные затраты CPU на GC в процентах. Растёт при снижении GOGC (GC запускается чаще).</span></span>
+                            </th>
+                            <th scope="col">Частота GC
+                                <span class="tip-icon">?<span class="tip-text">Относительная частота запусков GC. 1.0 = baseline. 0.5x = GC в 2 раза реже.</span></span>
+                            </th>
+                            <th scope="col">Пауза p99 (мс)
+                                <span class="tip-icon">?<span class="tip-text">99-й перцентиль STW паузы. Растёт с увеличением heap (больше объектов для сканирования).</span></span>
+                            </th>
+                            <th scope="col">Trade-off</th>
+                        </tr>
+                    </thead>
+                    <tbody id="sim-tbody"></tbody>
+                </table>
+
+                <div class="visualizer" role="img" aria-label="Визуализация trade-offs">
+                    <div class="viz-item">
+                        <div class="viz-label">Потребление памяти</div>
+                        <div class="viz-bar-bg" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Потребление памяти"><div class="viz-bar-fill" id="bar-mem"></div></div>
+                    </div>
+                    <div class="viz-item">
+                        <div class="viz-label">Нагрузка CPU</div>
+                        <div class="viz-bar-bg" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Нагрузка CPU"><div class="viz-bar-fill" id="bar-cpu" style="background: var(--danger)"></div></div>
+                    </div>
+                    <div class="viz-item">
+                        <div class="viz-label">Риск задержки</div>
+                        <div class="viz-bar-bg" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Риск задержки"><div class="viz-bar-fill" id="bar-lat" style="background: var(--accent-secondary)"></div></div>
+                    </div>
+                </div>
+
+                <div class="actions-row">
+                    <button class="btn hover-target" id="btn-copy-cmd" onclick="copyCommand()" aria-label="Копировать команду mt simulate">Копировать команду</button>
+                    <button class="btn hover-target" id="btn-copy-tune" onclick="copyTuneCommand()" aria-label="Копировать команду mt tune">Копировать mt tune</button>
+                    <button class="btn hover-target" onclick="exportJSON()" aria-label="Экспорт результатов в JSON">Экспорт JSON</button>
+                </div>
+
+                <div class="cmd-block" id="tune-preview" style="margin-top: 1rem;">
+                    <code>$ mt tune --gogc <span id="tune-gogc-val">100</span></code>
+                </div>
+            </section>
+        </main>
+
+        <section class="decision-legend" aria-label="Руководство по интерпретации результатов">
+            <h2 class="legend-title">Как читать результаты</h2>
+            <div class="legend-grid">
+                <div class="legend-card">
+                    <div class="legend-header">
+                        <div class="legend-bar-sample"><div class="viz-bar-fill" style="width: 100%; background: var(--accent-primary);"></div></div>
+                        <span class="legend-label">Потребление памяти</span>
+                    </div>
+                    <div class="legend-body">
+                        <div class="legend-row"><span class="legend-range">0–25%</span><span class="legend-meaning">heap ≈ live heap, агрессивная сборка</span></div>
+                        <div class="legend-row"><span class="legend-range">25–50%</span><span class="legend-meaning">heap ≈ 2× live — стандартный GOGC=100</span></div>
+                        <div class="legend-row"><span class="legend-range">50–75%</span><span class="legend-meaning">heap ≈ 3× live — умеренная сборка</span></div>
+                        <div class="legend-row"><span class="legend-range">75–100%</span><span class="legend-meaning">heap ≈ 4× live — ленивая сборка</span></div>
+                    </div>
+                </div>
+                <div class="legend-card">
+                    <div class="legend-header">
+                        <div class="legend-bar-sample"><div class="viz-bar-fill" style="width: 100%; background: var(--danger);"></div></div>
+                        <span class="legend-label">Нагрузка CPU</span>
+                    </div>
+                    <div class="legend-body">
+                        <div class="legend-row"><span class="legend-range">0–25%</span><span class="legend-meaning">&lt;5% CPU — минимум затрат</span></div>
+                        <div class="legend-row"><span class="legend-range">25–50%</span><span class="legend-meaning">5–10% CPU — умеренная нагрузка</span></div>
+                        <div class="legend-row"><span class="legend-range">50–75%</span><span class="legend-meaning">10–15% CPU — высокая нагрузка</span></div>
+                        <div class="legend-row"><span class="legend-range">75–100%</span><span class="legend-meaning">&gt;15% CPU — критично, GC конкурирует с бизнес-логикой</span></div>
+                    </div>
+                </div>
+                <div class="legend-card">
+                    <div class="legend-header">
+                        <div class="legend-bar-sample"><div class="viz-bar-fill" style="width: 100%; background: var(--accent-secondary);"></div></div>
+                        <span class="legend-label">Риск задержки</span>
+                    </div>
+                    <div class="legend-body">
+                        <div class="legend-row"><span class="legend-range">0–25%</span><span class="legend-meaning">&lt;0.5ms p99 — безопасно для latency-critical</span></div>
+                        <div class="legend-row"><span class="legend-range">25–50%</span><span class="legend-meaning">0.5–1ms p99 — приемлемо для большинства сервисов</span></div>
+                        <div class="legend-row"><span class="legend-range">50–75%</span><span class="legend-meaning">1–1.5ms p99 — заметны micro-spikes</span></div>
+                        <div class="legend-row"><span class="legend-range">75–100%</span><span class="legend-meaning">&gt;1.5ms p99 — риск SLA-нарушений</span></div>
+                    </div>
+                </div>
+            </div>
+            <div class="legend-summary">
+                <div class="legend-summary-item">
+                    <span class="legend-emoji">▾</span>
+                    <span><strong>Снижать GOGC</strong> — если критична память (heap слишком большой), но готовы платить CPU</span>
+                </div>
+                <div class="legend-summary-item">
+                    <span class="legend-emoji">▴</span>
+                    <span><strong>Повышать GOGC</strong> — если критичен CPU (GC мешает бизнес-логике), но.heap может вырасти</span>
+                </div>
+                <div class="legend-summary-item">
+                    <span class="legend-emoji">–</span>
+                    <span><strong>GOMEMLIMIT</strong> — жёсткий потолок heap. Добавьте при значительном снижении GOGC для защиты от OOM</span>
+                </div>
+            </div>
+        </section>
+
+        <section class="features" aria-label="Возможности">
+            <h2 class="sr-only">Возможности</h2>
+            <div class="feature-card hover-target" role="article">
+                <div class="feature-num">01</div>
+                <h3 class="feature-title">Анализ</h3>
+                <p class="feature-desc">Загружает логи GODEBUG=gctrace=1 или pprof heap-профили. Извлекает реальные метрики baseline без изменений в коде.</p>
+            </div>
+            <div class="feature-card hover-target" role="article">
+                <div class="feature-num">02</div>
+                <h3 class="feature-title">Симуляция</h3>
+                <p class="feature-desc">Моделирует поведение runtime при разных значениях GOGC. Визуализирует скрытые затраты памяти vs CPU.</p>
+            </div>
+            <div class="feature-card hover-target" role="article">
+                <div class="feature-num">03</div>
+                <h3 class="feature-title">Тюнинг</h3>
+                <p class="feature-desc">Применяет оптимизированные конфигурации безопасно. Генерирует YAML-конфиги или применяет параметры runtime мгновенно.</p>
+            </div>
+        </section>
+
+        <footer role="contentinfo" style="margin-top: 4rem; padding: 2rem 0; border-top: 1px solid var(--grid-line);">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+                <div>
+                    <div style="font-size: 0.8rem; color: var(--text-muted);">MT — Go Runtime Trade-off Engine</div>
+                    <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 0.25rem;">Анализ GOGC, GOMEMLIMIT, GC trade-offs | Go 1.23+</div>
+                </div>
+                <div style="display: flex; gap: 1.5rem;">
+                    <a href="https://github.com/turkprogrammer/mt" target="_blank" rel="noopener" style="color: var(--accent-primary); text-decoration: none; font-size: 0.8rem;">GitHub</a>
+                    <a href="https://github.com/turkprogrammer/mt/blob/main/README.md" target="_blank" rel="noopener" style="color: var(--accent-primary); text-decoration: none; font-size: 0.8rem;">Документация</a>
+                    <a href="https://github.com/turkprogrammer/mt/issues" target="_blank" rel="noopener" style="color: var(--accent-primary); text-decoration: none; font-size: 0.8rem;">Обратная связь</a>
+                </div>
+            </div>
+            <div style="font-size: 0.65rem; color: var(--text-muted); margin-top: 1.5rem; text-align: center;">
+                Go, GOGC, GOMEMLIMIT — зарегистрированные товарные знаки Google LLC. MT не связан с Google.
+            </div>
+        </footer>
+    </div>
+
+    <script>
+        const state = {
+            baseGOGC: 100,
+            liveHeap: 256,
+            cpuFraction: 0.02,
+            selectedGOGC: 100 // какая строка выделена для визуализатора
+        };
+
+        const els = {
+            baseGogcIn: document.getElementById('in-base-gogc'),
+            heapIn: document.getElementById('in-heap'),
+            cpuFracIn: document.getElementById('in-cpu-frac'),
+            baseGogcDisp: document.getElementById('disp-base-gogc'),
+            heapDisp: document.getElementById('disp-heap'),
+            cpuFracDisp: document.getElementById('disp-cpu-frac'),
+            tbody: document.getElementById('sim-tbody'),
+            tuneGogcVal: document.getElementById('tune-gogc-val'),
+            bars: {
+                mem: document.getElementById('bar-mem'),
+                cpu: document.getElementById('bar-cpu'),
+                lat: document.getElementById('bar-lat')
+            }
+        };
+
+        function calc(targetGOGC) {
+            const base = state.baseGOGC;
+            const liveHeap = state.liveHeap;
+            const cpuFrac = state.cpuFraction;
+
+            const safeBase = base > 0 ? base : 100;
+            const safeTarget = targetGOGC > 0 ? targetGOGC : 1;
+
+            const live = liveHeap / (1.0 + safeBase / 100.0);
+            const heapMB = live * (1.0 + safeTarget / 100.0);
+            const cpuOverhead = cpuFrac * (safeBase / safeTarget) * 100;
+            const gcFrequency = safeBase / safeTarget;
+
+            const basePauseMS = 0.1 * (liveHeap / 100);
+            const heapRatio = Math.max(heapMB / liveHeap, 0.1);
+            const pauseAvgMS = basePauseMS * Math.sqrt(heapRatio);
+            const pauseP99MS = pauseAvgMS * 3.0;
+
+            const baselineHeap = live * (1.0 + safeBase / 100.0);
+            const heapChange = ((heapMB - baselineHeap) / baselineHeap) * 100;
+            let tradeOff;
+            if (targetGOGC <= 20) {
+                tradeOff = heapChange < 0
+                    ? `${Math.round(heapChange)}% heap, +${Math.round(cpuOverhead)}% CPU, минимальная задержка`
+                    : `+${Math.round(heapChange)}% heap, +${Math.round(cpuOverhead)}% CPU, минимальная задержка`;
+            } else if (targetGOGC <= 50) {
+                tradeOff = heapChange < 0
+                    ? `${Math.round(heapChange)}% heap, +${Math.round(cpuOverhead)}% CPU, низкая задержка`
+                    : `+${Math.round(heapChange)}% heap, +${Math.round(cpuOverhead)}% CPU, низкая задержка`;
+            } else if (targetGOGC <= 100) {
+                tradeOff = 'baseline — стандартное поведение';
+            } else if (targetGOGC <= 200) {
+                tradeOff = `+${Math.round(heapChange)}% heap, -${Math.round(cpuOverhead)}% CPU, выше задержка`;
+            } else {
+                tradeOff = `+${Math.round(heapChange)}% heap, минимум CPU, максимальная задержка`;
+            }
+
+            return { heapMB, cpuOverhead, gcFrequency, pauseP99MS, pauseAvgMS, tradeOff, heapChange };
+        }
+
+        function updateBars(metrics) {
+            // Память: 0% = live heap, 100% = 4× live heap
+            const live = state.liveHeap / (1.0 + (state.baseGOGC > 0 ? state.baseGOGC : 100) / 100.0);
+            const memPct = Math.min(100, Math.max(2, (metrics.heapMB / (live * 4)) * 100));
+            els.bars.mem.style.width = `${memPct}%`;
+
+            // CPU: 0% = 0% overhead, 100% = 20% overhead
+            const cpuPct = Math.min(100, Math.max(2, (metrics.cpuOverhead / 20) * 100));
+            els.bars.cpu.style.width = `${cpuPct}%`;
+
+            // Латентность: 0% = 0ms, 100% = 2ms
+            const latPct = Math.min(100, Math.max(2, (metrics.pauseP99MS / 2) * 100));
+            els.bars.lat.style.width = `${latPct}%`;
+        }
+
+        function render() {
+            els.baseGogcDisp.innerText = state.baseGOGC;
+            els.heapDisp.innerHTML = `${state.liveHeap} <span style="font-size:1rem; color:var(--text-muted)">MB</span>`;
+            els.cpuFracDisp.innerHTML = `${(state.cpuFraction * 100).toFixed(1)}<span style="font-size:1rem; color:var(--text-muted)">%</span>`;
+            els.tuneGogcVal.textContent = state.baseGOGC;
+
+            const scenarios = [50, 100, 200, 400];
+            let html = '';
+
+            scenarios.forEach(g => {
+                const m = calc(g);
+                const isSelected = g === state.selectedGOGC;
+
+                const cpuClass = m.cpuOverhead > 10 ? 'trend-up' : m.cpuOverhead < 5 ? 'trend-down' : '';
+                const cpuSign = m.cpuOverhead > 0 ? '+' : '';
+
+                html += `
+                    <tr class="${isSelected ? 'active' : ''} hover-target" data-gogc="${g}" onclick="selectRow(${g})">
+                        <td>${g}</td>
+                        <td class="metric-val">${m.heapMB.toFixed(1)}</td>
+                        <td class="metric-val ${cpuClass}">${cpuSign}${m.cpuOverhead.toFixed(1)}%</td>
+                        <td class="metric-val">${m.gcFrequency.toFixed(2)}x</td>
+                        <td class="metric-val">${m.pauseP99MS.toFixed(2)}</td>
+                        <td>${m.tradeOff}</td>
+                    </tr>
+                `;
+            });
+
+            els.tbody.innerHTML = html;
+
+            // Бары показывают РЕАЛЬНЫЕ значения ползунков, а не.selectedGOGC
+            const liveMetrics = calc(state.baseGOGC);
+            updateBars(liveMetrics);
+        }
+
+        function selectRow(gogc) {
+            state.selectedGOGC = gogc;
+            render();
+        }
+
+        function copyCommand() {
+            const cmd = `mt simulate gctrace.log --gogc 50,100,200,400`;
+            navigator.clipboard.writeText(cmd).then(() => {
+                const btn = document.getElementById('btn-copy-cmd');
+                btn.textContent = 'Скопировано ✓';
+                btn.classList.add('copied');
+                setTimeout(() => { btn.textContent = 'Копировать команду'; btn.classList.remove('copied'); }, 2000);
+            });
+        }
+
+        function copyTuneCommand() {
+            const cmd = `mt tune --gogc ${state.baseGOGC}`;
+            navigator.clipboard.writeText(cmd).then(() => {
+                const btn = document.getElementById('btn-copy-tune');
+                btn.textContent = 'Скопировано ✓';
+                btn.classList.add('copied');
+                setTimeout(() => { btn.textContent = 'Копировать mt tune'; btn.classList.remove('copied'); }, 2000);
+            });
+        }
+
+        function exportJSON() {
+            const scenarios = [50, 100, 200, 400].map(g => {
+                const m = calc(g);
+                return {
+                    gogc: g,
+                    heap_mb: parseFloat(m.heapMB.toFixed(2)),
+                    cpu_overhead: parseFloat(m.cpuOverhead.toFixed(2)),
+                    gc_frequency: parseFloat(m.gcFrequency.toFixed(2)),
+                    pause_p99_ms: parseFloat(m.pauseP99MS.toFixed(4)),
+                    pause_avg_ms: parseFloat(m.pauseAvgMS.toFixed(4)),
+                    trade_off: m.tradeOff
+                };
+            });
+
+            const live = state.liveHeap / (1.0 + state.baseGOGC / 100.0);
+            const baselineHeap = live * (1.0 + state.baseGOGC / 100.0);
+
+            const output = {
+                baseline_heap_mb: parseFloat(baselineHeap.toFixed(2)),
+                scenarios
+            };
+
+            const blob = new Blob([JSON.stringify(output, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = 'mt-simulate.json';
+            a.click(); URL.revokeObjectURL(url);
+        }
+
+        els.baseGogcIn.addEventListener('input', (e) => {
+            state.baseGOGC = parseInt(e.target.value);
+            render();
+        });
+        els.heapIn.addEventListener('input', (e) => {
+            state.liveHeap = parseInt(e.target.value);
+            render();
+        });
+        els.cpuFracIn.addEventListener('input', (e) => {
+            state.cpuFraction = parseFloat(e.target.value) / 100;
+            render();
+        });
+
+        const cursor = document.getElementById('cursor');
+        document.addEventListener('mousemove', (e) => {
+            requestAnimationFrame(() => {
+                cursor.style.left = e.clientX + 'px';
+                cursor.style.top = e.clientY + 'px';
+            });
+        });
+        document.addEventListener('mouseover', (e) => {
+            if (e.target.closest('.hover-target, a, button, input')) {
+                cursor.classList.add('hovered');
+            }
+        });
+        document.addEventListener('mouseout', (e) => {
+            if (e.target.closest('.hover-target, a, button, input')) {
+                cursor.classList.remove('hovered');
+            }
+        });
+
+        render();
+    </script>
+</body>
+</html>
